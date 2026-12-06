@@ -1,6 +1,6 @@
 pkgbase = omarchy-teamviewer-launcher
 	pkgdesc = Makes incoming TeamViewer connections work on Omarchy's uwsm-managed Hyprland desktop
-	pkgver = 1.0.3
+	pkgver = 1.0.4
 	pkgrel = 1
 	url = https://github.com/popovoleksandr/omarchy-teamviewer-launcher
 	install = omarchy-teamviewer-launcher.install
@@ -10,7 +10,7 @@ pkgbase = omarchy-teamviewer-launcher
 	depends = dbus
 	depends = jq
 	depends = teamviewer
-	source = omarchy-teamviewer-launcher-1.0.3.tar.gz::https://github.com/popovoleksandr/omarchy-teamviewer-launcher/archive/refs/tags/v1.0.3.tar.gz
-	sha256sums = 49998457d1b782084a519efb82c112966096179ba41f44cc199a91aa5cb374f5
+	source = omarchy-teamviewer-launcher-1.0.4.tar.gz::https://github.com/popovoleksandr/omarchy-teamviewer-launcher/archive/refs/tags/v1.0.4.tar.gz
+	sha256sums = SKIP
 
 pkgname = omarchy-teamviewer-launcher
