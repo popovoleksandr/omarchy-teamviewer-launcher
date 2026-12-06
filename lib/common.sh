@@ -19,6 +19,10 @@ PROFILE_END="# <<< omarchy-teamviewer-launcher <<<"
 # Every profile a checkout may have put the placeholder block in.
 PROFILE_FILES=("$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile" "${ZDOTDIR:-$HOME}/.zprofile")
 PROFILE_D=/etc/profile.d/omarchy-teamviewer-launcher.sh
+# greetd's PAM service for the desktop session (see omarchy-system-login), and
+# the pam_env file the marked block that enable adds to it reads.
+PAM_FILE=/etc/pam.d/omarchy-login
+PAM_ENV_CONF=/etc/security/omarchy-teamviewer-launcher.conf
 
 # The package starts the placeholder from /etc/profile.d and runs the scripts
 # where it installed them. A checkout copies them to ~/.local/bin and adds a
@@ -60,6 +64,24 @@ login_manager() {
   unit=$(readlink /etc/systemd/system/display-manager.service 2>/dev/null) || true
   unit=${unit##*/}
   echo "${unit%.service}"
+}
+
+# The desktop name logind recorded for the graphical session when it started.
+# Fails if there is no such session.
+session_desktop() {
+  local session
+  session=$(loginctl show-user "$USER" -p Display --value 2>/dev/null) && [[ -n $session ]] || return 1
+  loginctl show-session "$session" -p Desktop --value 2>/dev/null
+}
+
+# True if TeamViewer's helper will pick its wlroots backend for this session.
+# It trusts logind's desktop name over XDG_CURRENT_DESKTOP: a name has to
+# contain labwc, wayfire or sway, and only an empty one lets the "wlroots" the
+# wrapper adds to XDG_CURRENT_DESKTOP count. Unknown counts as true.
+session_desktop_ok() {
+  local desktop
+  desktop=$(session_desktop) || return 0
+  [[ -z $desktop || $desktop == *labwc* || $desktop == *wayfire* || $desktop == *sway* ]]
 }
 
 # The profile the login manager's shell reads before the session starts. greetd

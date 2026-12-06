@@ -2,14 +2,14 @@
 
 Makes incoming TeamViewer connections work on [Omarchy](https://omarchy.org/), where Hyprland is started by uwsm from the login screen: greetd on current Omarchy, SDDM on older installs.
 
-Without it, TeamViewer 15 on Omarchy shows the partner an endless "Connecting to partner…". Once that is fixed, it hangs after the password at "waiting for partner to confirm the request". On a scaled display it then shows no picture at all. This project fixes all three problems. You turn it on per user, from **Setup > TeamViewer** in the Omarchy menu or with the `omarchy-teamviewer-launcher` command, and it makes no changes to TeamViewer or Omarchy files.
+Without it, TeamViewer 15 on Omarchy shows the partner an endless "Connecting to partner…". Once that is fixed, it hangs after the password at "waiting for partner to confirm the request". On a scaled display it then shows no picture at all. This project fixes all three problems. You turn it on per user, from **Setup > TeamViewer** in the Omarchy menu or with the `omarchy-teamviewer-launcher` command, and it makes no changes to TeamViewer files. Under greetd (current Omarchy) it adds one marked block to Omarchy's login config, `/etc/pam.d/omarchy-login`, and changes nothing else of Omarchy's.
 
 ## What it fixes
 
 | Symptom on the connecting side | Cause on this PC | Fix |
 |---|---|---|
 | Endless "Connecting to partner…". The daemon log says `LaunchDesktopProcess: session bus not found` | TeamViewer finds your D-Bus session bus only through processes like `dbus-daemon` or `gnome-session` inside the login session's process tree. uwsm runs the whole desktop outside that tree. | `omarchy-teamviewer-bus-placeholder`: an idle `dbus-daemon`, started from your login profile inside that tree, that carries the real bus address |
-| Password accepted, then "waiting for partner to confirm the request". The helper log says `No such interface "org.freedesktop.portal.RemoteDesktop"` | TeamViewer asks the desktop portal for RemoteDesktop unless `XDG_CURRENT_DESKTOP` contains `wlroots`. xdg-desktop-portal-hyprland doesn't implement RemoteDesktop. | `omarchy-teamviewer-desktop` adds `wlroots` to `XDG_CURRENT_DESKTOP`, so TeamViewer uses its built-in wlroots backend (screencopy plus virtual pointer and keyboard) |
+| Password accepted, then "waiting for partner to confirm the request". The helper log says `No such interface "org.freedesktop.portal.RemoteDesktop"` | TeamViewer asks the desktop portal for RemoteDesktop unless it detects wlroots, and xdg-desktop-portal-hyprland doesn't implement RemoteDesktop. It goes by the desktop name logind recorded for the session, and only when that is empty by `XDG_CURRENT_DESKTOP` containing `wlroots`. Under greetd, Omarchy records `Hyprland`. | `omarchy-teamviewer-desktop` adds `wlroots` to `XDG_CURRENT_DESKTOP`. Under greetd, `enable` also adds a block to `/etc/pam.d/omarchy-login` so logind records no desktop name, as it did under SDDM. TeamViewer then uses its built-in wlroots backend (screencopy plus virtual pointer and keyboard) |
 | Connected, but no picture. The helper log says `Unsupported shared memory buffer (... size: 3840x2160, expected size: 3072x1728)` | The wlroots backend compares each frame's pixel size with the monitor's scaled size, so any scale other than 1 fails | While the TeamViewer helper runs, `omarchy-teamviewer-desktop` switches every scaled monitor to scale 1 at the resolution that keeps its layout (e.g. 3072×1728 instead of 3840×2160 at 1.25), and restores it afterwards |
 
 [docs/how-it-works.md](docs/how-it-works.md) covers the full investigation and evidence. [docs/teamviewer-bug-report.md](docs/teamviewer-bug-report.md) is a ready-to-send report for TeamViewer, since all three are TeamViewer bugs.
@@ -50,7 +50,7 @@ Once it's on the AUR: `omarchy pkg aur add omarchy-teamviewer-launcher` (or `yay
 Then turn incoming connections on for your user:
 
 1. Open **Omarchy TeamViewer Launcher** from the app launcher. The first time, it adds **Setup > TeamViewer** to the Omarchy menu and opens it.
-2. Pick **Incoming Connections**. A floating terminal turns it on (and offers to enable `teamviewerd` if it's off). The row then shows a ✓. From a terminal, `omarchy-teamviewer-launcher enable` does the same.
+2. Pick **Incoming Connections**. A floating terminal turns it on (and offers to enable `teamviewerd` if it's off). Under greetd it also asks for your sudo password once, to add the desktop-name block to `/etc/pam.d/omarchy-login`. The row then shows a ✓. From a terminal, `omarchy-teamviewer-launcher enable` does the same.
 3. **Log out and back in once**, or reboot, so the placeholder starts inside your session. **Status** in the same menu checks everything.
 
 | Setup > TeamViewer | What it does |
@@ -79,6 +79,7 @@ cd ~/Projects/omarchy-teamviewer-launcher
 | Wrapper D-Bus starts instead of `TeamViewer_Desktop` | `/usr/share/omarchy-teamviewer-launcher/bin/omarchy-teamviewer-desktop` (also `/usr/bin/omarchy-teamviewer-desktop`) | `~/.local/bin/omarchy-teamviewer-desktop` |
 | Placeholder `dbus-daemon` for TeamViewer's session-bus lookup | `/usr/share/omarchy-teamviewer-launcher/bin/omarchy-teamviewer-bus-placeholder` | `~/.local/bin/omarchy-teamviewer-bus-placeholder` |
 | What starts the placeholder, only in the shell the login manager starts the session from | `/etc/profile.d/omarchy-teamviewer-launcher.sh`, only for users who ran `enable` | A marked block in `~/.profile` under greetd; under SDDM, in `~/.bash_profile` (or `~/.zprofile` / `~/.profile`) |
+| Desktop-name block, greetd only, for every user of the PC (written by `enable` with sudo, removed by `disable`) | A marked block in `/etc/pam.d/omarchy-login` that reads `/etc/security/omarchy-teamviewer-launcher.conf` | same |
 | D-Bus override, per user (written by `enable`) | `~/.local/share/dbus-1/services/com.teamviewer.TeamViewer.Desktop.service` | same |
 | Setup > TeamViewer, per user | A marked block in `~/.config/omarchy/extensions/omarchy-menu.jsonc` | same |
 
@@ -138,7 +139,7 @@ Nothing is tied to one monitor or PC. On every connection, the wrapper reads eac
 Package: turn it off first, because pacman can't undo per-user changes:
 
 ```sh
-omarchy-teamviewer-launcher disable     # restores scales, removes the D-Bus override, stops the placeholder
+omarchy-teamviewer-launcher disable     # restores scales, removes the D-Bus override and the desktop-name block (sudo), stops the placeholder
 omarchy-teamviewer-launcher unsetup     # Setup > TeamViewer out of the menu
 omarchy pkg drop omarchy-teamviewer-launcher     # or: sudo pacman -R omarchy-teamviewer-launcher
 ```
@@ -160,7 +161,7 @@ Run `omarchy-teamviewer-launcher status` (or `./status.sh` in a checkout) first.
 | `LaunchDesktopProcess: session bus not found` (daemon) | The placeholder isn't running inside the login session. Check `omarchy-teamviewer-launcher status`, which says why, then log out and back in. Versions before 1.0.4 start it only under SDDM, so they stop working when an Omarchy update moves the login screen to greetd; update the package, or re-run `./install.sh` in a checkout. |
 | `GetOwnProcessSession: No session found!` (helper) | Same cause: without the bus, the daemon starts the helper in the wrong place |
 | `StartServiceByName: Starting com.teamviewer.TeamViewer.Desktop` (daemon) | Good: the bus was found and the helper starts through D-Bus |
-| `DesktopMainLin: FreedesktopPortal SPI created` (helper) | The wrapper wasn't used, so check the D-Bus override (`omarchy-teamviewer-launcher status`) |
+| `DesktopMainLin: FreedesktopPortal SPI created` (helper) | If the line before says `TeamViewerDesktop started: … desktop=Hyprland`, logind recorded a desktop name for the session: run `omarchy-teamviewer-launcher enable` in a terminal and log in again. The wrapper's journal says the same. Otherwise the wrapper wasn't used, so check the D-Bus override (`omarchy-teamviewer-launcher status`) |
 | `DesktopMainLin: WLRoots SPI created` (helper) | Good: the wlroots backend is in use |
 | `Cannot acquire lock for ".../TeamViewer_desktop_1.lock", reason: locked by other process (N)` (helper) | A helper from an earlier session is still running, so this one quits. The wrapper ends it on the next attempt and logs `ending TeamViewer helper N left from an earlier session`. |
 | `Unsupported shared memory buffer (... expected size: ...)` (helper) | A monitor isn't at scale 1. A few seconds of it mid-session is the wrapper catching up after a reload or reconnect. If it doesn't stop, check the wrapper's journal lines: `still … switching again` means Hyprland isn't taking the switch; no lines at all means hyprctl or jq is missing |
@@ -179,6 +180,7 @@ Run `omarchy-teamviewer-launcher status` (or `./status.sh` in a checkout) first.
 | `share/com.teamviewer.TeamViewer.Desktop.service.in` | The per-user D-Bus override, with the fallback to TeamViewer's own helper |
 | `share/profile.d.sh` | Installed as `/etc/profile.d/omarchy-teamviewer-launcher.sh` by the package |
 | `share/menu.jsonc` | The Setup > TeamViewer block (`@CMD@` becomes the command) |
+| `share/pam_env.conf` | Installed as `/etc/security/omarchy-teamviewer-launcher.conf` by `enable` under greetd: unsets `XDG_SESSION_DESKTOP` before logind registers the session |
 | `share/omarchy-teamviewer-launcher.desktop`, `.svg` | App launcher entry and icon |
 | `install.sh`, `status.sh`, `uninstall.sh` | Checkout wrappers around `bin/omarchy-teamviewer-launcher` |
 | `Makefile` | `make DESTDIR=… PREFIX=/usr install`, used by the PKGBUILD |
@@ -198,6 +200,7 @@ Tested on 2026-09-25 and 2026-09-26: Omarchy with Hyprland 0.56.2 (Lua config), 
 - Verified on 2026-10-04 with a stand-in helper and a stand-in `hyprctl`, replaying the night's state: the monitor already at scale 1 with its display off on a locked screen, and the lid-closed laptop panel disabled but still in the saved modes. 1.0.2 left the display off for the whole session and turned the panel on when it restored. The new wrapper turned the display on before the helper started, restored only the external monitor and turned the display off again at the end. In a run at scale 1.25, displays that were turned off 3 s into the session were on again within 2 s.
 - Verified on 2026-10-04 with stand-ins for `hyprctl`, the helper and Omarchy's clamshell check, for the case that failed at 20:20 that evening: the LG off HDMI, the lid shut and the screen locked. Omarchy's check ran, the panel came on and switched to scale 1 for the session, and it went back to scale 1.6 at the end. With no panel to turn on, the wrapper logged it and changed nothing. With the LG present, the check didn't run. Not yet verified with the real LG dropping off.
 - Verified on 2026-12-05 with stand-ins for greetd and the placeholder, after the update to Omarchy 4.6 replaced SDDM with greetd 0.10.3 and connections failed with `session bus not found`: greetd's own wrapper (`/bin/sh -c '. /etc/profile; . ~/.profile; exec …'`) ran 1.0.3's starter, which started nothing. The new one started the placeholder as a child of the process that then becomes the session, and still did under SDDM. It started nothing from a TTY or SSH login, or for the greeter user. For a checkout, `enable` moved the block from `~/.bash_profile` to `~/.profile`, and the moved block started the placeholder under greetd.
+- Found on 2026-12-06 under greetd, once the placeholder ran: the helper logged `desktop=Hyprland` and `FreedesktopPortal SPI created`, so the partner waited at "confirm the request". On 2026-12-04 under SDDM it had logged `desktop=` and `WLRoots SPI created`. TeamViewer 15.83.3's binary shows why: it checks logind's desktop name for the session first, against labwc, wayfire and sway, and reads `XDG_CURRENT_DESKTOP` only when that name is empty. Verified with a scratch PAM stack run through `pam_start_confdir`, using a copy of the real `/etc/pam.d/omarchy-login` with the block added: `XDG_SESSION_DESKTOP` was unset where `session include greetd` (pam_systemd) runs, and `XDG_SESSION_TYPE=wayland` was kept. `enable` added the block, a second run changed nothing, `disable` restored the file byte for byte, and without a terminal it only warned.
 - Not yet verified with the package: a real incoming session after installing it and logging in again, under SDDM or greetd.
 - Not yet verified: laptop built-in screens, multiple monitors, rotated monitors, the legacy `hyprland.conf` path, zsh or other login shells.
 

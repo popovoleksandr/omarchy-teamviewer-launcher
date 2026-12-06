@@ -120,9 +120,80 @@ remove_checkout_files() {
   done
 }
 
+# Under greetd, Omarchy's PAM service sets XDG_SESSION_DESKTOP=Hyprland before
+# pam_systemd registers the session, so logind records Desktop=Hyprland, and
+# TeamViewer's helper then uses the RemoteDesktop portal (session_desktop_ok).
+# This block unsets it again just before pam_systemd's stack (session include
+# greetd), so logind records no desktop name, as under SDDM.
+pam_block() {
+  cat <<EOF
+$PROFILE_BEGIN
+# Lets TeamViewer use its wlroots backend: logind must record no desktop name.
+session   optional                    pam_env.so conffile=$PAM_ENV_CONF readenv=0
+$PROFILE_END
+EOF
+}
+
+# Prints the PAM service with the block right before "session include greetd".
+# Fails if there's no such line.
+pam_with_block() {
+  strip_block "$PAM_FILE" "$PROFILE_BEGIN" "$PROFILE_END" |
+    awk -v block="$(pam_block)" '
+      !done && /^[[:space:]]*session[[:space:]]+include[[:space:]]+greetd([[:space:]]|$)/ { print block; done = 1 }
+      { print }
+      END { exit !done }'
+}
+
+# Writing to /etc needs sudo, so it needs a terminal to ask for the password in.
+install_pam_block() {
+  [[ $(login_manager) == greetd && -f $PAM_FILE ]] || return 0
+  local tmp
+  tmp=$(mktemp)
+  if ! pam_with_block >"$tmp"; then
+    rm -f "$tmp"
+    warn "$PAM_FILE has no \"session include greetd\" line to add the desktop-name fix before; TeamViewer will stall at \"waiting for partner to confirm\""
+    return 0
+  fi
+  if cmp -s "$tmp" "$PAM_FILE" && cmp -s "$ROOT/share/pam_env.conf" "$PAM_ENV_CONF"; then
+    rm -f "$tmp"
+    return 0
+  fi
+  if [[ ! -t 0 ]]; then
+    rm -f "$tmp"
+    warn "run \`$CMD enable\` in a terminal once: it needs sudo to clear the login session's desktop name in $PAM_FILE"
+    return 0
+  fi
+  echo "Clearing the login session's desktop name in $PAM_FILE, so TeamViewer uses its wlroots backend; this asks for your sudo password"
+  if sudo install -Dm644 "$ROOT/share/pam_env.conf" "$PAM_ENV_CONF" && sudo install -m644 "$tmp" "$PAM_FILE"; then
+    echo "  added a marked block to $PAM_FILE and $PAM_ENV_CONF"
+  else
+    warn "could not update $PAM_FILE; TeamViewer will stall at \"waiting for partner to confirm\""
+  fi
+  rm -f "$tmp"
+}
+
+remove_pam_block() {
+  grep -qsF "$PROFILE_BEGIN" "$PAM_FILE" || [[ -e $PAM_ENV_CONF ]] || return 0
+  if [[ ! -t 0 ]]; then
+    warn "run \`$CMD disable\` in a terminal to remove the block from $PAM_FILE and $PAM_ENV_CONF: it needs sudo"
+    return 0
+  fi
+  local tmp
+  tmp=$(mktemp)
+  strip_block "$PAM_FILE" "$PROFILE_BEGIN" "$PROFILE_END" >"$tmp"
+  echo "Removing the desktop-name block from $PAM_FILE; this asks for your sudo password"
+  if { cmp -s "$tmp" "$PAM_FILE" || sudo install -m644 "$tmp" "$PAM_FILE"; } && sudo rm -f "$PAM_ENV_CONF"; then
+    echo "  removed it, and $PAM_ENV_CONF"
+  else
+    warn "could not update $PAM_FILE"
+  fi
+  rm -f "$tmp"
+}
+
 cmd_enable() {
   require_teamviewer
   ensure_daemon
+  install_pam_block
 
   if $PACKAGED; then
     remove_checkout_files
@@ -143,8 +214,10 @@ cmd_enable() {
   cmd_setup true
 
   echo
-  if placeholder_in_session >/dev/null; then
+  if placeholder_in_session >/dev/null && session_desktop_ok; then
     echo "Done. The session bus placeholder is already running; incoming connections work now."
+  elif placeholder_in_session >/dev/null; then
+    echo "Done. Log out and back in (or reboot) once so logind records no desktop name for your session."
   else
     echo "Done. Log out and back in (or reboot) once so the placeholder starts inside your session."
   fi
@@ -166,6 +239,7 @@ cmd_disable() {
   fi
 
   remove_checkout_files
+  remove_pam_block
 
   if pkill -u "$UID" -f 'dbus-daemon .*teamviewer-placeholder-bus'; then
     echo "Stopped the session bus placeholder"
@@ -249,6 +323,24 @@ cmd_status() {
     fi
   else
     note "not running (incoming connections are turned off)"
+  fi
+
+  echo "Login session"
+  local desktop
+  desktop=$(session_desktop) || desktop=
+  if [[ $(login_manager) == greetd ]]; then
+    if grep -qsF "$PROFILE_BEGIN" "$PAM_FILE" && [[ -f $PAM_ENV_CONF ]]; then
+      ok "$PAM_FILE clears the session's desktop name"
+    elif is_enabled; then
+      bad "$PAM_FILE doesn't clear the session's desktop name: run $CMD enable in a terminal"
+    fi
+  fi
+  if session_desktop_ok; then
+    ok "logind records ${desktop:+the desktop name $desktop}${desktop:-no desktop name}, so TeamViewer uses its wlroots backend"
+  elif grep -qsF "$PROFILE_BEGIN" "$PAM_FILE"; then
+    todo "logind records the desktop name $desktop for this login, so TeamViewer would stall at \"waiting for partner to confirm\": log out and back in"
+  else
+    bad "logind records the desktop name $desktop, so TeamViewer stalls at \"waiting for partner to confirm\""
   fi
 
   echo "Hyprland"

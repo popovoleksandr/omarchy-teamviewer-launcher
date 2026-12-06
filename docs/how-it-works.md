@@ -81,6 +81,22 @@ DesktopMainLin: WLRoots SPI created
 
 **Fix.** A per-user D-Bus service file, `~/.local/share/dbus-1/services/com.teamviewer.TeamViewer.Desktop.service`, takes priority over TeamViewer's copy in `/usr/share/dbus-1/services/`. Its `Exec=` points at `omarchy-teamviewer-desktop`, which appends `wlroots` to `XDG_CURRENT_DESKTOP` and then runs the real helper. No other app sees the changed variable. The `Exec=` line runs the wrapper through `/bin/sh -c` and falls back to `/opt/teamviewer/tv_bin/TeamViewer_Desktop` when the wrapper is missing, so removing the package without running `disable` leaves TeamViewer as it was, not broken.
 
+**Under greetd: the desktop name logind recorded.** Omarchy 4.6's greetd setup broke this fix again: the helper logged `TeamViewerDesktop started: … desktop=Hyprland` and `FreedesktopPortal SPI created`, even though its `XDG_CURRENT_DESKTOP` was `Hyprland:wlroots`. Under SDDM the same line had said `desktop=`. The disassembly of TeamViewer 15.83.3 shows how the backend is picked (`TeamViewer_Desktop` at `0x5f9dd2`):
+
+1. Take the desktop name of the helper's own logind session: logind's `Desktop` property, the `desktop=` in that log line.
+2. If it isn't empty, use the wlroots backend only if it contains `labwc`, `wayfire` or `sway`. Hyprland hasn't been built on wlroots since 0.42 and isn't on that list.
+3. Only if it is empty: use wlroots if `XDG_CURRENT_DESKTOP` contains `wlroots`, otherwise check `XDG_SESSION_DESKTOP` against the same list.
+
+SDDM's Omarchy session file has no `DesktopNames`, so logind recorded no desktop name, and step 3 found the `wlroots` the wrapper adds. Omarchy's greetd PAM service, `/etc/pam.d/omarchy-login`, sets `XDG_SESSION_DESKTOP=Hyprland` (from `/usr/share/omarchy/default/splash/login-session.env`) before `pam_systemd` registers the session, so logind records `Desktop=Hyprland`. logind has no method to change it afterwards, and the helper reads it from logind over the system bus, so no variable the wrapper sets can override it.
+
+**Fix under greetd.** `enable` adds a marked block to `/etc/pam.d/omarchy-login`, right before `session include greetd`, whose stack runs `pam_systemd`:
+
+```
+session   optional                    pam_env.so conffile=/etc/security/omarchy-teamviewer-launcher.conf readenv=0
+```
+
+That file holds only `XDG_SESSION_DESKTOP`, a name with no value, which `pam_env` unsets. logind then records no desktop name, as under SDDM. Apps still see `XDG_SESSION_DESKTOP=Hyprland`, because Omarchy's Hyprland config sets it (`default/hypr/envs.lua`). `/etc/pam.d/omarchy-login` is a backup file of `omarchy-settings`, so updates keep the block and put a changed upstream version in a `.pacnew` instead. The block applies to every user of the PC, since the PAM service is shared; it only takes the desktop name off logind's record. It takes effect at the next login, and `disable` removes it.
+
 ## Problem 3: fractional scaling
 
 With the wlroots backend the session starts, but every frame is rejected:

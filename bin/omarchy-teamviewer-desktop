@@ -6,7 +6,9 @@
 # incoming connection. On Hyprland that helper needs two things it doesn't get
 # by default:
 #   1. "wlroots" in XDG_CURRENT_DESKTOP. Otherwise it uses the RemoteDesktop
-#      portal, which xdg-desktop-portal-hyprland does not implement.
+#      portal, which xdg-desktop-portal-hyprland does not implement. It only
+#      looks there when logind recorded no desktop name for the session, which
+#      under greetd takes the PAM block `omarchy-teamviewer-launcher enable` adds.
 #   2. Monitor scale 1. Its wlroots screencopy backend rejects every frame whose
 #      pixel size differs from the monitor's logical (scaled) size.
 # While the helper runs, each scaled monitor switches to scale 1 at the
@@ -264,6 +266,15 @@ end_stale_helpers
 case ":${XDG_CURRENT_DESKTOP:-}:" in
 *:wlroots:*) ;;
 *) export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:+$XDG_CURRENT_DESKTOP:}wlroots" ;;
+esac
+
+# The helper trusts logind's desktop name for the session over the variable
+# above (see session_desktop_ok in lib/common.sh), so say why it will stall.
+session=$(loginctl show-user "$(id -un)" -p Display --value 2>/dev/null)
+desktop=$([[ -n $session ]] && loginctl show-session "$session" -p Desktop --value 2>/dev/null)
+case $desktop in
+'' | *labwc* | *wayfire* | *sway*) ;;
+*) log "logind records the desktop name \"$desktop\" for session $session, so TeamViewer will use the RemoteDesktop portal and stall; run omarchy-teamviewer-launcher enable in a terminal and log in again" ;;
 esac
 
 drive_hyprland=false

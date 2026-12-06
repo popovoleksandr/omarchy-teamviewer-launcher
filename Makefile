@@ -9,7 +9,7 @@ SHARE := $(DESTDIR)$(PREFIX)/share/omarchy-teamviewer-launcher
 install:
 	install -Dm755 -t $(SHARE)/bin bin/omarchy-teamviewer-launcher bin/omarchy-teamviewer-desktop bin/omarchy-teamviewer-bus-placeholder
 	install -Dm644 lib/common.sh $(SHARE)/lib/common.sh
-	install -Dm644 -t $(SHARE)/share share/com.teamviewer.TeamViewer.Desktop.service.in share/menu.jsonc
+	install -Dm644 -t $(SHARE)/share share/com.teamviewer.TeamViewer.Desktop.service.in share/menu.jsonc share/pam_env.conf
 	install -d $(DESTDIR)$(PREFIX)/bin
 	ln -sf ../share/omarchy-teamviewer-launcher/bin/omarchy-teamviewer-launcher $(DESTDIR)$(PREFIX)/bin/omarchy-teamviewer-launcher
 	ln -sf ../share/omarchy-teamviewer-launcher/bin/omarchy-teamviewer-desktop $(DESTDIR)$(PREFIX)/bin/omarchy-teamviewer-desktop
