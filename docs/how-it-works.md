@@ -24,7 +24,7 @@ When the bus isn't found, the daemon starts the helper itself, inside its own sy
 
 **How TeamViewer finds the bus.** A gdb syscall trace of `TeamViewer_Desktop` showed the lookup. The daemon uses the same code, and its binary contains the same name list.
 
-1. Get the logind session leader, here `sddm-helper` (`loginctl show-session <id> -p Leader`).
+1. Get the logind session leader, here `sddm-helper` (`loginctl show-session <id> -p Leader`). Under greetd it is greetd's session worker, `greetd --session-worker`.
 2. Read `/proc/*/stat` for every process to build the parent/child tree.
 3. Among the leader's descendants, look for a process whose name is on a built-in list: `plasmashell`, `plasma-desktop`, `kwin_x11`, `kwin_wayland`, `startplasma-wayland`, `openbox`, `gdm-wayland-session`, `gnome-session`, `gnome-session-binary`, `cinnamon`, `cinnamon-session`, `xfce4-session`, `lxsession`, `dbus-daemon`, `wayfire`, `labwc`, `sway`, …
 4. Read `DBUS_SESSION_BUS_ADDRESS` from that process's `/proc/<pid>/environ`.
@@ -45,13 +45,17 @@ Things tested that did **not** help:
 - Replacing dbus-broker with `dbus-daemon-units`, as TeamViewer's knowledge base suggests. The real bus daemon is then called `dbus-daemon`, but it still sits outside the tree.
 - A `dbus-daemon` started with `systemd-run --user` that had `XDG_SESSION_ID=1` and `DBUS_SESSION_BUS_ADDRESS` in its environment. Environment variables don't count; only ancestry does.
 
-**Fix.** SDDM runs every Wayland session through `/usr/share/sddm/scripts/wayland-session`. That script re-executes itself as a *login shell* of the user's shell (`bash --login`), so `~/.bash_profile` runs **inside** the session tree, as a child of `sddm-helper`. At that point the environment from PAM already holds `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus`.
+**Fix.** The login manager runs a shell inside the session tree before it starts the session, and that shell reads the login profile.
+
+SDDM runs every Wayland session through `/usr/share/sddm/scripts/wayland-session`. That script re-executes itself as a *login shell* of the user's shell (`bash --login`), so `~/.bash_profile` runs **inside** the session tree, as a child of `sddm-helper`. At that point the environment from PAM already holds `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus`.
+
+greetd, which replaced SDDM as Omarchy's login manager in Omarchy 4.6 (`omarchy-settings` 4.6.0), runs the session command as `/bin/sh -c '[ -f /etc/profile ] && . /etc/profile; [ -f $HOME/.profile ] && . $HOME/.profile; exec <command>'` (its `source_profile` setting, on by default). That `sh` is a child of greetd's session worker, the session leader, and execs into Omarchy's `login-session`, then uwsm. It reads `~/.profile` with `/bin/sh` whatever the user's shell, so a checkout puts its block there under greetd. `~/.bash_profile` isn't read at all.
 
 The profile block starts `omarchy-teamviewer-bus-placeholder` in the background. The package does the same from `/etc/profile.d/omarchy-teamviewer-launcher.sh` instead: a login shell reads `/etc/profile`, which sources `/etc/profile.d/*.sh`, before `~/.bash_profile` (on Arch, zsh reads `/etc/profile` through `/etc/zsh/zprofile`). That script starts the placeholder only for users whose D-Bus override (below) is in place, so installing the package changes nothing for anyone who hasn’t run `omarchy-teamviewer-launcher enable`. That script `exec`s a real `/usr/bin/dbus-daemon` that listens on its own unused socket, so its process name is `dbus-daemon` and its parent is the login shell. TeamViewer finds it, reads the real bus address from its environment, and from then on talks to the real bus.
 
 Details:
 
-- The block checks that its parent process is `sddm-helper`, so it does nothing in terminals, SSH or TTY logins.
+- The block checks that its parent process is `sddm-helper` or `greetd`, so it does nothing in terminals, SSH or TTY logins. greetd also runs the login screen itself as the `greeter` user, through the same `sh`; that user has no D-Bus override, so nothing starts there.
 - `setsid` must not be used: it would move the process out of the tree.
 - uwsm's `signal-handler.sh` waits only for its own `systemctl` child, so the extra child doesn't hold up logout. When the session ends, logind stops the scope and the placeholder with it.
 

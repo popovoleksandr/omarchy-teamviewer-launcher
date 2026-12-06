@@ -16,6 +16,8 @@ MENU_BEGIN="// >>> omarchy-teamviewer-launcher >>>"
 MENU_END="// <<< omarchy-teamviewer-launcher <<<"
 PROFILE_BEGIN="# >>> omarchy-teamviewer-launcher >>>"
 PROFILE_END="# <<< omarchy-teamviewer-launcher <<<"
+# Every profile a checkout may have put the placeholder block in.
+PROFILE_FILES=("$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile" "${ZDOTDIR:-$HOME}/.zprofile")
 PROFILE_D=/etc/profile.d/omarchy-teamviewer-launcher.sh
 
 # The package starts the placeholder from /etc/profile.d and runs the scripts
@@ -51,9 +53,24 @@ reload_user_bus() {
   busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1
 }
 
-# The profile that SDDM's wayland-session script makes the login shell read.
+# The display manager systemd starts: sddm on older Omarchy, greetd since
+# Omarchy's own login screen replaced SDDM. Empty if there is none.
+login_manager() {
+  local unit
+  unit=$(readlink /etc/systemd/system/display-manager.service 2>/dev/null) || true
+  unit=${unit##*/}
+  echo "${unit%.service}"
+}
+
+# The profile the login manager's shell reads before the session starts. greetd
+# sources ~/.profile with /bin/sh, whatever the login shell. SDDM's
+# wayland-session script runs the user's login shell, which picks its own.
 profile_file() {
   local shell f
+  if [[ $(login_manager) == greetd ]]; then
+    echo "$HOME/.profile"
+    return
+  fi
   shell=$(getent passwd "$USER" | cut -d: -f7)
   case "${shell##*/}" in
   bash)

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Started in the background by the login shell SDDM runs for the session: from
+# Started in the background by the shell the login manager (greetd or SDDM)
+# runs inside the session before starting it: from
 # /etc/profile.d/omarchy-teamviewer-launcher.sh when installed as a package, or
 # from a block in ~/.bash_profile, ~/.zprofile or ~/.profile from a checkout.
 #

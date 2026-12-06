@@ -31,8 +31,10 @@ require_teamviewer() {
     command -v "$cmd" >/dev/null || die "$cmd is missing"
   done
   command -v uwsm >/dev/null || warn "uwsm not found; this is meant for Omarchy's uwsm-managed Hyprland session"
-  systemctl is-enabled --quiet sddm 2>/dev/null ||
-    warn "SDDM is not the display manager; the session bus placeholder only starts under SDDM"
+  case $(login_manager) in
+  sddm | greetd) ;;
+  *) warn "neither SDDM nor greetd is the display manager; the session bus placeholder only starts under those" ;;
+  esac
 }
 
 # teamviewerd must run for any connection. Offer to enable it when there's a
@@ -54,35 +56,55 @@ install_checkout_files() {
   install -Dm755 "$ROOT/bin/omarchy-teamviewer-desktop" "$DESKTOP_BIN"
   install -Dm755 "$ROOT/bin/omarchy-teamviewer-bus-placeholder" "$PLACEHOLDER_BIN"
 
-  local profile tmp
+  local profile file
   profile=$(profile_file)
+  # Switching login manager moves the block, e.g. from ~/.bash_profile under
+  # SDDM to ~/.profile under greetd.
+  for file in "${PROFILE_FILES[@]}"; do
+    if [[ $file != "$profile" ]] && grep -qsF "$PROFILE_BEGIN" "$file"; then
+      strip_profile_block "$file"
+      echo "Removed the placeholder block from $file"
+    fi
+  done
   echo "Adding the session bus placeholder to $profile"
   if [[ ! -e $profile && ${profile##*/} == .bash_profile ]]; then
     # A new ~/.bash_profile hides ~/.bashrc from login shells unless it sources it.
     echo '[[ -f ~/.bashrc ]] && . ~/.bashrc' >"$profile"
   fi
-  tmp=$(mktemp)
-  strip_block "$profile" "$PROFILE_BEGIN" "$PROFILE_END" >"$tmp"
-  # cat instead of mv keeps the file's permissions and any symlink in place.
-  cat "$tmp" >"$profile"
-  rm -f "$tmp"
+  touch "$profile"
+  strip_profile_block "$profile"
   if [[ -s $profile && -n $(tail -n 1 "$profile") ]]; then
     echo >>"$profile"
   fi
   cat >>"$profile" <<EOF
 $PROFILE_BEGIN
-# Lets TeamViewer find the session D-Bus under uwsm. Runs only in the SDDM login shell.
-if [ "\$(cat /proc/\$PPID/comm 2>/dev/null)" = sddm-helper ] && [ -x "$PLACEHOLDER_BIN" ]; then
-  "$PLACEHOLDER_BIN" >/dev/null 2>&1 &
-fi
+# Lets TeamViewer find the session D-Bus under uwsm. Runs only in the shell the
+# login manager (SDDM or greetd) runs for the graphical session.
+case "\$(cat /proc/\$PPID/comm 2>/dev/null)" in
+sddm-helper | greetd)
+  if [ -x "$PLACEHOLDER_BIN" ]; then
+    "$PLACEHOLDER_BIN" >/dev/null 2>&1 &
+  fi
+  ;;
+esac
 $PROFILE_END
 EOF
+}
+
+# Rewrites a profile without the placeholder block. cat instead of mv keeps the
+# file's permissions and any symlink in place.
+strip_profile_block() {
+  local tmp
+  tmp=$(mktemp)
+  strip_block "$1" "$PROFILE_BEGIN" "$PROFILE_END" >"$tmp"
+  cat "$tmp" >"$1"
+  rm -f "$tmp"
 }
 
 # Removes what a checkout installed: the ~/.local/bin copies and the profile
 # block. The package doesn't need them, and a second placeholder would clash.
 remove_checkout_files() {
-  local file tmp
+  local file
   for file in "$HOME/.local/bin/omarchy-teamviewer-desktop" "$HOME/.local/bin/omarchy-teamviewer-bus-placeholder"; do
     # The first versions' placeholder never names the project, only its socket.
     if [[ -f $file ]] && grep -qsE 'omarchy-teamviewer|teamviewer-placeholder-bus' "$file"; then
@@ -90,12 +112,9 @@ remove_checkout_files() {
       echo "Removed $file"
     fi
   done
-  for file in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile" "${ZDOTDIR:-$HOME}/.zprofile"; do
+  for file in "${PROFILE_FILES[@]}"; do
     if [[ -f $file ]] && grep -qF "$PROFILE_BEGIN" "$file"; then
-      tmp=$(mktemp)
-      strip_block "$file" "$PROFILE_BEGIN" "$PROFILE_END" >"$tmp"
-      cat "$tmp" >"$file"
-      rm -f "$tmp"
+      strip_profile_block "$file"
       echo "Removed the placeholder block from $file"
     fi
   done
@@ -218,7 +237,16 @@ cmd_status() {
   elif pgrep -u "$UID" -f 'dbus-daemon .*teamviewer-placeholder-bus' >/dev/null; then
     bad "placeholder runs outside login session ${session:-?}; TeamViewer won't see it"
   elif is_enabled; then
-    todo "not running yet: log out and back in once"
+    local dm starter
+    dm=$(login_manager)
+    if $PACKAGED; then starter=$PROFILE_D; else starter=$(profile_file); fi
+    if [[ $dm != sddm && $dm != greetd ]]; then
+      bad "not started: the display manager is ${dm:-unknown}, and the placeholder starts only under SDDM or greetd"
+    elif [[ $dm == greetd ]] && ! grep -qs greetd "$starter"; then
+      bad "not started: $starter predates greetd; $($PACKAGED && echo "update the package" || echo "run $CMD enable"), then log out and back in"
+    else
+      todo "not running yet: log out and back in once"
+    fi
   else
     note "not running (incoming connections are turned off)"
   fi
