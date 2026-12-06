@@ -11,6 +11,6 @@ pkgbase = omarchy-teamviewer-launcher
 	depends = jq
 	depends = teamviewer
 	source = omarchy-teamviewer-launcher-1.0.4.tar.gz::https://github.com/popovoleksandr/omarchy-teamviewer-launcher/archive/refs/tags/v1.0.4.tar.gz
-	sha256sums = SKIP
+	sha256sums = 63b46a1d45c089f8d96465d7f615851d740bb48c15c88518c0d3f79f382c0b95
 
 pkgname = omarchy-teamviewer-launcher
