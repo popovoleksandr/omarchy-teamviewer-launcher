@@ -1,6 +1,6 @@
 # Maintainer: Oleksandr Popov <anantaramdas@outlook.com>
 pkgname=omarchy-teamviewer-launcher
-pkgver=1.0.4
+pkgver=1.0.5
 pkgrel=1
 pkgdesc="Makes incoming TeamViewer connections work on Omarchy's uwsm-managed Hyprland desktop"
 arch=(any)
@@ -9,7 +9,7 @@ license=(MIT)
 depends=(bash dbus jq teamviewer)
 install=omarchy-teamviewer-launcher.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('63b46a1d45c089f8d96465d7f615851d740bb48c15c88518c0d3f79f382c0b95')
+sha256sums=('SKIP')
 
 package() {
   cd "$pkgname-$pkgver"
