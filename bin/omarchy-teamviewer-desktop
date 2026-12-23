@@ -26,6 +26,11 @@
 set -uo pipefail
 
 TV_DESKTOP=/opt/teamviewer/tv_bin/TeamViewer_Desktop
+# A running helper's command line, whatever TeamViewer's layout. Up to 15.83
+# TeamViewer_Desktop is the binary itself. Since then it is a launcher script
+# that execs the binary: _TeamViewer_Desktop next to it in 15.84,
+# bin/TeamViewer_Desktop since 15.85.
+HELPER_PATTERN='^(bash )?/opt/teamviewer/tv_bin/(bin/)?_?TeamViewer_Desktop( |$)'
 STATE_FILE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/omarchy-teamviewer-scales.json"
 LOCK_FILE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/omarchy-teamviewer-desktop.lock"
 
@@ -195,13 +200,13 @@ keep_scale_one() {
 # would every one after it. A stuck helper ignores SIGTERM.
 end_stale_helpers() {
   local pids _
-  mapfile -t pids < <(pgrep -u "$UID" -f "^$TV_DESKTOP")
+  mapfile -t pids < <(pgrep -u "$UID" -f "$HELPER_PATTERN")
   ((${#pids[@]})) || return 0
   log "ending TeamViewer helper ${pids[*]} left from an earlier session"
   kill -TERM "${pids[@]}" 2>/dev/null
   for _ in 1 2 3 4 5 6; do
     sleep 0.5
-    pgrep -u "$UID" -f "^$TV_DESKTOP" >/dev/null || return 0
+    pgrep -u "$UID" -f "$HELPER_PATTERN" >/dev/null || return 0
   done
   log "helper ${pids[*]} ignored SIGTERM, killing it"
   kill -KILL "${pids[@]}" 2>/dev/null

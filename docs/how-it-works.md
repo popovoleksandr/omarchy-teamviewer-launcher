@@ -161,6 +161,8 @@ The daemon was still the 15.84.7 process from boot. It starts the helper from th
 
 `status` compares the two versions. The installed one is `TV_VERSION` in `/opt/teamviewer/tv_bin/script/tvw_config`. The running daemon's is on its crash handler's command line (`--annotation=version=…`), which any user can read; the handler is found among the processes of the daemon's systemd unit, since it isn't the daemon's child.
 
+**The helper's command line changed too.** Up to 15.83, `/opt/teamviewer/tv_bin/TeamViewer_Desktop` was the binary. Since 15.84 it is a link to a launcher script (`script/wrapstdc++`) that picks a libstdc++ and execs the binary: `_TeamViewer_Desktop` next to it in 15.84, `bin/TeamViewer_Desktop` in 15.85. The wrapper looked for older helpers by the first command line, so from 15.84 on it found none to end (see Overlapping helpers). It now matches all three.
+
 ## Why the helper starts where it does
 
 For reference, when the daemon starts the helper through D-Bus:
