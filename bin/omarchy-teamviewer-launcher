@@ -271,7 +271,14 @@ cmd_status() {
     bad "not installed in /opt/teamviewer: omarchy pkg aur add teamviewer"
   fi
   if systemctl is-active --quiet teamviewerd; then
-    ok "teamviewerd running"
+    local running installed
+    running=$(daemon_version) || true
+    installed=$(installed_version) || true
+    if [[ -n $running && -n $installed && $running != "$installed" ]]; then
+      bad "teamviewerd is still version $running after the update to $installed, so it refuses the new helper: sudo systemctl restart teamviewerd"
+    else
+      ok "teamviewerd running${running:+ (version $running)}"
+    fi
   else
     bad "teamviewerd not running: sudo systemctl enable --now teamviewerd"
   fi
@@ -288,6 +295,11 @@ cmd_status() {
     else
       bad "$PROFILE_D is missing: reinstall the omarchy-teamviewer-launcher package"
     fi
+    if [[ -f $PACMAN_HOOK ]]; then
+      ok "pacman hook restarts teamviewerd after a TeamViewer update"
+    else
+      bad "$PACMAN_HOOK is missing, so a TeamViewer update leaves the old daemon running: update the omarchy-teamviewer-launcher package"
+    fi
   elif is_enabled; then
     if [[ -x $DESKTOP_BIN && -x $PLACEHOLDER_BIN ]]; then
       ok "scripts in $BIN_DIR"
@@ -299,6 +311,7 @@ cmd_status() {
     else
       bad "placeholder block missing from $(profile_file): $CMD enable"
     fi
+    note "after a TeamViewer update, restart its daemon yourself (the package does it): sudo systemctl restart teamviewerd"
   fi
   note "installed as $($PACKAGED && echo "the omarchy-teamviewer-launcher package" || echo "a checkout in $ROOT")"
 
@@ -365,24 +378,43 @@ cmd_status() {
   fi
 
   echo "Last incoming connection"
-  local launch backend capture
+  local launch backend capture refused dpid _
   launch=$(grep -E "LaunchDesktopProcess: session bus not found|StartServiceByName: Starting com.teamviewer.TeamViewer.Desktop" "$DAEMON_LOG" 2>/dev/null | tail -n 1) || true
   case $launch in
   "") note "none in $DAEMON_LOG" ;;
   *"session bus not found"*) bad "${launch:0:23} daemon could not find the session bus" ;;
-  *) ok "${launch:0:23} daemon started the helper through D-Bus" ;;
+  *)
+    ok "${launch:0:23} daemon started the helper through D-Bus"
+    # A daemon left running by a TeamViewer update refuses the new helper, in
+    # the lines right after it started it.
+    refused=$(awk '/StartServiceByName: Starting com\.teamviewer\.TeamViewer\.Desktop/ { start = NR; hit = "" }
+      start && NR <= start + 40 && hit == "" && /version incompatible/ { hit = $0 }
+      END { print hit }' "$DAEMON_LOG" 2>/dev/null) || true
+    if [[ -n $refused ]]; then
+      read -r _ _ dpid _ <<<"$refused"
+      if [[ $dpid == "$(systemctl show teamviewerd -p MainPID --value 2>/dev/null)" ]]; then
+        bad "${refused:0:23} daemon refused the helper: it is version ${refused##*version: }, not the daemon's. Restart the daemon: sudo systemctl restart teamviewerd"
+      else
+        note "${refused:0:23} daemon refused the helper as another version (${refused##*version: }); teamviewerd has been restarted since"
+      fi
+    fi
+    ;;
   esac
 
-  backend=$(grep -E "DesktopMainLin: .* SPI created" "$HELPER_LOG" 2>/dev/null | tail -n 1) || true
+  # Helper lines from before the daemon last started it belong to an earlier
+  # connection. The timestamps sort as text.
+  backend=$(grep -E "[A-Za-z]+ SPI created" "$HELPER_LOG" 2>/dev/null | tail -n 1) || true
+  if [[ ${backend:0:23} < ${launch:0:23} ]]; then backend=; fi
   case $backend in
   "") ;;
   *WLRoots*) ok "${backend:0:23} helper used the wlroots backend" ;;
-  *) bad "${backend:0:23} helper used: ${backend##*DesktopMainLin: }" ;;
+  *) bad "${backend:0:23} helper used: ${backend##*: }" ;;
   esac
 
   capture=$(grep -E "Desktop grab (succeeded|failed)|Unsupported shared memory buffer|RemoteDesktopPortal error|no session bus connection" "$HELPER_LOG" 2>/dev/null | tail -n 1) || true
+  if [[ ${capture:0:23} < ${launch:0:23} ]]; then capture=; fi
   case $capture in
-  "") ;;
+  "") [[ -z $launch ]] || note "no screen capture logged since" ;;
   *"grab succeeded"*) ok "${capture:0:23} screen capture works" ;;
   *) bad "${capture:0:23} ${capture##*DW1}" ;;
   esac

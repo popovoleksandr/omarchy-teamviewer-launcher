@@ -9,7 +9,7 @@ These are notes from diagnosing incoming TeamViewer connections on Omarchy on 20
 3. To start the helper, the daemon looks for the user's **session D-Bus**. If it finds the bus, it calls `StartServiceByName("com.teamviewer.TeamViewer.Desktop")` on it. D-Bus then starts the helper with the session's activation environment (`WAYLAND_DISPLAY`, `XDG_CURRENT_DESKTOP`, `HYPRLAND_INSTANCE_SIGNATURE`, …).
 4. The helper chooses a screen backend, connects back to the daemon on `127.0.0.1:5939`, runs the password check, and streams the screen.
 
-Each of the three problems below breaks one of these steps.
+Each of the first three problems below breaks one of these steps. The fourth comes with every TeamViewer update.
 
 ## Problem 1: "session bus not found"
 
@@ -138,6 +138,28 @@ The helper is also started as soon as a connection arrives, before the password 
 **No display at all.** The test PC's LG drops off HDMI while it's asleep. With the lid shut and the laptop panel turned off, Hyprland then has no display, only its FALLBACK placeholder. On 2026-10-04 a connection at 20:20 found it that way. The wrapper had nothing to switch or turn on and logged nothing. The helper's first frame came at 21:49, when someone at the PC woke it, and the partner had disconnected at 20:56. Omarchy's clamshell check (`omarchy-hyprland-monitor-clamshell`) turns the panel on when the lid is shut and `/sys/class/drm` shows no external monitor connected, but it runs only on a wake or a lid event. With no display, the wrapper now runs it too, then carries on with the panel like any other monitor. The panel stays on after the session, as Omarchy leaves it, and the next wake check turns it off once the external monitor is back.
 
 **Laptop panel in clamshell mode.** On wake, Omarchy's clamshell handling (`omarchy-hyprland-monitor-clamshell`) reloads Hyprland. That can turn a lid-closed laptop panel on for a moment. The wrapper's two-second check can catch the panel then and save it with the other monitors. Restoring its mode later would turn the panel on again, with the lid shut and in the same place as the external monitor. So restoring skips monitors that are disabled by then.
+
+## Problem 4: an old daemon after a TeamViewer update
+
+On 2026-12-23 an update took TeamViewer from 15.84.7 to 15.85.6. The next connection hung, then dropped. Daemon log:
+
+```
+StartServiceByName: Starting com.teamviewer.TeamViewer.Desktop
+IpcInitConnection::Received_Control_InitIPC: version incompatible, process: 862403, version: 15.85.6
+```
+
+Helper log:
+
+```
+Received Control_DisconnectIPC processtype=1, reason=8 IncompatibleVersion
+InterProcessBase::HandleRetryTimer(): Retry IPC failed. Neither SHM nor TCP worked
+```
+
+The daemon was still the 15.84.7 process from boot. It starts the helper from the files on disk, by then 15.85.6, and refuses it when it connects back. TeamViewer's own setup script stops the daemon, the GUI and the helper before it installs and starts the daemon afterwards (`removeDaemon` and `installDaemon` in `tvw_daemon`). The AUR package doesn't run it, and its install script only prints a reminder to enable the daemon. A reboot after the update hides the problem.
+
+**Fix.** The package installs a pacman hook, `/usr/share/libalpm/hooks/omarchy-teamviewer-launcher.hook`. After a transaction that upgrades `teamviewer` it runs `systemctl try-restart teamviewerd.service`, through systemd's own hook script, which skips a chroot. A session running at that moment ends. A checkout has no hook.
+
+`status` compares the two versions. The installed one is `TV_VERSION` in `/opt/teamviewer/tv_bin/script/tvw_config`. The running daemon's is on its crash handler's command line (`--annotation=version=…`), which any user can read; the handler is found among the processes of the daemon's systemd unit, since it isn't the daemon's child.
 
 ## Why the helper starts where it does
 

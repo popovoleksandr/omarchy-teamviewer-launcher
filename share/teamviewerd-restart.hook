@@ -1,0 +1,16 @@
+# Installed by the omarchy-teamviewer-launcher package as
+# /usr/share/libalpm/hooks/omarchy-teamviewer-launcher.hook.
+#
+# The AUR teamviewer package leaves the running teamviewerd alone when it
+# upgrades. The old daemon then refuses the new version's desktop helper
+# ("version incompatible" in its log), so every incoming connection fails until
+# the daemon is restarted or the PC rebooted.
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = teamviewer
+
+[Action]
+Description = Restarting teamviewerd for the new TeamViewer version...
+When = PostTransaction
+Exec = /usr/share/libalpm/scripts/systemd-hook restart teamviewerd.service
